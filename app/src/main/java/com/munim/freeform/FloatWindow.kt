@@ -55,6 +55,15 @@ class FloatWindow(
     private val texture = TextureView(ctx)
     private val params: WindowManager.LayoutParams = createParams(index)
 
+    // Shows what step the window is at, so problems can be reported. Tap the window to hide it.
+    private val status = TextView(ctx).apply {
+        setTextColor(Color.WHITE)
+        textSize = 12f
+        setBackgroundColor(Color.argb(170, 0, 0, 0))
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        text = "Connecting to Shizuku service..."
+    }
+
     private var surface: Surface? = null
     private var displayId = -1
     private var displayW = 0
@@ -109,11 +118,16 @@ class FloatWindow(
         // ---- Content: the virtual display + a resize handle in the corner ----
         val content = FrameLayout(ctx).apply { setBackgroundColor(Color.BLACK) }
         texture.surfaceTextureListener = this
-        texture.setOnTouchListener { v, e -> forwardTouch(v, e); true }
+        texture.setOnTouchListener { v, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) status.visibility = View.GONE
+            forwardTouch(v, e)
+            true
+        }
         texture.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (!resizing) applyDisplaySize()
         }
         content.addView(texture, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        content.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
         val handle = View(ctx).apply {
             background = GradientDrawable().apply {
@@ -181,6 +195,14 @@ class FloatWindow(
         if (displayId < 0) createDisplay()
     }
 
+    /** Safe to call from any thread. */
+    fun setStatus(text: String) {
+        root.post {
+            status.text = text
+            status.visibility = View.VISIBLE
+        }
+    }
+
     fun close() {
         if (closed) return
         closed = true
@@ -219,7 +241,11 @@ class FloatWindow(
 
     private fun createDisplay() {
         if (closed || displayId >= 0) return
-        val service = host.userService ?: return
+        val service = host.userService
+        if (service == null) {
+            setStatus("Waiting for Shizuku service...")
+            return
+        }
         val s = surface ?: return
         val w = texture.width
         val h = texture.height
@@ -229,20 +255,19 @@ class FloatWindow(
             displayW = w
             displayH = h
         } catch (e: Exception) {
-            host.toast("Window error: ${e.message}")
+            setStatus("Display error: ${e.message}")
             return
         }
+        setStatus("Display #$displayId ${w}x$h ready. Starting $label...")
         if (!appStarted) {
             appStarted = true
             val id = displayId
             host.runInBackground {
                 try {
                     val out = service.startApp(component, id)
-                    if (out.contains("Error", ignoreCase = true) || out.contains("Exception")) {
-                        host.toast(out)
-                    }
+                    setStatus("Display #$id. am start:\n$out")
                 } catch (e: Exception) {
-                    host.toast("Could not start app: ${e.message}")
+                    setStatus("Could not start app: ${e.message}")
                 }
             }
         }

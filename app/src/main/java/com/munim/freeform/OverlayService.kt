@@ -60,7 +60,7 @@ class OverlayService : Service(), FloatWindow.Host {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             if (binder == null || !binder.pingBinder()) {
-                toast("Shizuku service did not start")
+                showStatus("Shizuku service returned no connection")
                 return
             }
             service = IFreeformService.Stub.asInterface(binder)
@@ -70,7 +70,12 @@ class OverlayService : Service(), FloatWindow.Host {
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
             bound = false
+            showStatus("Shizuku service stopped. Close this window and try again.")
         }
+    }
+
+    private fun showStatus(text: String) {
+        mainHandler.post { windows.toList().forEach { it.setStatus(text) } }
     }
 
     private val binderReceived = Shizuku.OnBinderReceivedListener { mainHandler.post { bindUserService() } }
@@ -148,17 +153,22 @@ class OverlayService : Service(), FloatWindow.Host {
         if (bound) return
         try {
             if (!Shizuku.pingBinder()) {
-                toast("Shizuku is not running. Open Shizuku and press Start.")
+                showStatus("Shizuku is not running. Open Shizuku and press Start.")
                 return
             }
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                toast("Shizuku permission is missing")
+                showStatus("Shizuku permission is missing")
                 return
             }
             Shizuku.bindUserService(userServiceArgs, connection)
             bound = true
+            mainHandler.postDelayed({
+                if (bound && service == null) {
+                    showStatus("Shizuku service did not connect in 10 seconds. Stop and start Shizuku, then try again.")
+                }
+            }, 10_000)
         } catch (e: Exception) {
-            toast("Shizuku error: ${e.message}")
+            showStatus("Shizuku error: ${e.message}")
         }
     }
 
